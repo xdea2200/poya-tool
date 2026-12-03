@@ -128,7 +128,7 @@ textarea{width:100%;min-height:150px;border:1px solid var(--line);border-radius:
 <div id="loading"><div class="spin"></div><div id="loadmsg">載入資料中…</div></div>
 <header>
   <div id="dirty" style="display:none;background:#ffb300;color:#1d2129;margin:0 -14px 8px;padding:6px 14px;font-size:13px;font-weight:600;cursor:pointer" onclick="go('s')">⚠️ 資料已變更但還沒存檔 → 到「設定」按「💾 儲存資料檔」</div>
-  <div class="brand"><h1>寶雅POYA · 商品查詢</h1><small id="hdrinfo"></small></div>
+  <div class="brand"><h1>寶雅POYA · 商品查詢</h1><select id="sel-m" title="選擇底稿" style="background:#2c313b;color:#fff;border:1px solid #4a505c;border-radius:7px;padding:3px 6px;font-size:13px"></select><small id="hdrinfo"></small></div>
   <nav>
     <button data-p="m" class="on">底稿查詢</button>
     <button data-p="p">手稿查詢</button>
@@ -291,7 +291,11 @@ let S={mode:'and',live:'1',page:100,fs:15,start:'m',mcols:['部門','小分類',
 async function saveS(){try{localStorage.setItem('poya-settings',JSON.stringify(S))}catch(_){}}
 
 // ---------- data state ----------
-let MASTER=null;   // {cols,rows,name,at}
+let MASTERS=[];    // 多份底稿 [{label,cols,rows,name,at}]
+let MASTER=null;   // 目前使用中的底稿
+function mLabel(m){return m?(m.label||m.name||'底稿'):''}
+function pickMaster(lbl){MASTER=MASTERS.find(m=>mLabel(m)===lbl)||MASTERS[0]||null;try{localStorage.setItem('poya-master',mLabel(MASTER))}catch(_){}}
+function fillMasterSel(){const el=$('#sel-m');if(!el)return;el.innerHTML=MASTERS.length?MASTERS.map(m=>`<option value="${esc(mLabel(m))}">底稿 ${esc(mLabel(m))}</option>`).join(''):'<option value="">（沒有底稿）</option>';el.value=mLabel(MASTER);el.style.display=MASTERS.length>1?'':'none'}
 let PROMOS=[];     // [{period,cols,rows,name,at}]
 let CATS=null;     // {cols,rows,name,at}
 let TRASH=[];      // [{kind,label,key,data,at}]
@@ -350,7 +354,7 @@ function giftInfo(o){
   const m=r.match(/[贈送]([^\-－]+?)(?:\s*[-－]\s*(?:商品群|贈品群))?\s*$/);
   return {isGift,what:m?m[1].trim():r.replace(/\s*[-－]\s*(商品群|贈品群)\s*$/,'')};
 }
-function updateHdr(){
+function updateHdr(){fillMasterSel();
   const per=PROMOS.map(p=>p.period).join('、');
   $('#hdrinfo').textContent=`底稿 ${M.length.toLocaleString()} 筆 · 手稿 ${per||'無'} · 小分類 ${C.length.toLocaleString()} 筆`;
 }
@@ -516,6 +520,7 @@ let cur='m';
 function go(p){cur=p;$$('nav button').forEach(b=>b.classList.toggle('on',b.dataset.p===p));$$('.page').forEach(s=>s.classList.toggle('on',s.id==='pg-'+p));
   if(p==='s')renderSettings();else{SEARCH[p]();if(!matchMedia('(pointer:coarse)').matches)setTimeout(()=>$('#q-'+p).focus(),30)}window.scrollTo(0,0)}
 $$('nav button').forEach(b=>b.onclick=()=>go(b.dataset.p));
+$('#sel-m').onchange=()=>{pickMaster($('#sel-m').value);rebuild();shown.m=shown.p=0;if(cur==='s')renderSettings();else SEARCH[cur]();toast('已切換到底稿 '+mLabel(MASTER))};
 let deb;
 for(const k of ['m','p','c']){
   const inp=$('#q-'+k);
@@ -585,9 +590,15 @@ async function importFiles(files){
       const body=sh.rows.slice(d.hi+1).filter(r=>r&&r.some(v=>v!=null));
       if(d.type==='m'){const hh=d.h.map(x=>ALIAS[x]||x);const keep=MASTER_KEEP.filter(c=>hh.includes(c));const ix=keep.map(c=>hh.indexOf(c));
         const rows=body.map(r=>ix.map(i=>r[i]??null)).filter(r=>r[keep.indexOf('店內碼')]);
-        if(MASTER&&!confirm(`要用「${f.name}」（${rows.length.toLocaleString()} 筆）取代目前的底稿嗎？`))continue;
-        if(MASTER)await toTrash('m',`底稿 ${MASTER.name}`,'master',MASTER);
-        MASTER={cols:keep,rows,name:f.name,at:Date.now()};await DB.set('master',MASTER);changed=true;toast(`底稿已更新：${rows.length.toLocaleString()} 筆`)}
+        const iSt=d.h.indexOf('分店');let lbl='';
+        if(iSt>=0){const v=body.find(r=>r[iSt]!=null);if(v)lbl=String(v[iSt]).trim();if(/^\d+$/.test(lbl))lbl=lbl.padStart(4,'0')}
+        if(!lbl){const mm=f.name.match(/(\d{4})/);lbl=mm?mm[1]:f.name.replace(/\.[^.]+$/,'')}
+        lbl=prompt('這份底稿的名稱（例如分店代號）',lbl);if(lbl==null)continue;lbl=lbl.trim()||f.name;
+        const ex=MASTERS.find(m=>mLabel(m)===lbl);
+        if(ex&&!confirm(`已經有「${lbl}」底稿（${ex.rows.length.toLocaleString()} 筆），要用「${f.name}」（${rows.length.toLocaleString()} 筆）取代嗎？`))continue;
+        const nm={label:lbl,cols:keep,rows,name:f.name,at:Date.now()};
+        if(ex)MASTERS[MASTERS.indexOf(ex)]=nm;else MASTERS.push(nm);
+        pickMaster(lbl);await DB.set('master',nm);changed=true;toast(`底稿「${lbl}」${ex?'已更新':'已加入'}：${rows.length.toLocaleString()} 筆`)}
       else if(d.type==='c'){const rows=body;
         if(CATS&&!confirm(`要用「${f.name}」（${rows.length.toLocaleString()} 筆）取代目前的小分類表嗎？`))continue;
         if(CATS)await toTrash('c',`小分類 ${CATS.name}`,'cats',CATS);
@@ -612,7 +623,7 @@ async function purgeTrash(){}
 // ---------- settings page ----------
 function fmtAt(t){if(!t)return'內建資料';const d=new Date(t);return`${d.getFullYear()}/${d.getMonth()+1}/${d.getDate()} ${String(d.getHours()).padStart(2,'0')}:${String(d.getMinutes()).padStart(2,'0')} 匯入`}
 function renderSettings(){
-  $('#ls-m').innerHTML=MASTER?`<div class="it"><div class="nm">${esc(MASTER.name)}<small>${MASTER.rows.length.toLocaleString()} 筆 · ${fmtAt(MASTER.at)}</small></div><button class="btn sm" data-act="repl">更換底稿</button></div>`:'<div class="it"><div class="nm">尚未匯入</div></div>';
+  $('#ls-m').innerHTML=MASTERS.length?MASTERS.map(m=>{const on=m===MASTER,l=esc(mLabel(m));return`<div class="it"><div class="nm"><b>${l}</b> · ${esc(m.name)} ${on?'<span class="tag ok">使用中</span>':''}<small>${m.rows.length.toLocaleString()} 筆 · ${fmtAt(m.at)}</small></div>${on?'':`<button class="btn sm" data-usem="${l}">使用這份</button>`}<button class="btn sm" data-renm="${l}">改名</button><button class="btn sm danger" data-delm="${l}">刪除</button></div>`}).join('')+'<div class="it"><div class="nm"><small>要加新底稿：把底稿 Excel 拖到上面的框框。名稱相同會取代，不同會新增一份。</small></div></div>':'<div class="it"><div class="nm">尚未匯入</div></div>';
   $('#ls-c').innerHTML=CATS?`<div class="it"><div class="nm">${esc(CATS.name)}<small>${CATS.rows.length.toLocaleString()} 筆 · ${fmtAt(CATS.at)}</small></div><button class="btn sm" data-act="repl">更換</button></div>`:'<div class="it"><div class="nm">尚未匯入</div></div>';
   $('#ls-p').innerHTML=PROMOS.length?PROMOS.map(p=>`<div class="it"><div class="nm"><b>${esc(p.period)} 檔</b> · ${esc(p.name)}<small>${p.rows.length.toLocaleString()} 筆 · ${fmtAt(p.at)}</small></div><button class="btn sm danger" data-delp="${esc(p.period)}">刪除</button></div>`).join(''):'<div class="it"><div class="nm">尚未匯入任何檔期</div></div>';
   $('#ls-t').innerHTML=TRASH.length?TRASH.map((t,i)=>{const left=Math.max(0,Math.ceil((t.at+3*DAY-Date.now())/36e5));return`<div class="it"><div class="nm">${esc(t.label)}<small>${left} 小時後自動清除</small></div><button class="btn sm" data-restore="${i}">還原</button></div>`}).join(''):'<div class="it"><div class="nm"><small>回收區是空的</small></div></div>';
@@ -623,7 +634,12 @@ function renderSettings(){
   $('#s-codes').value=Object.entries(S.codes).map(([k,v])=>`${k}=${v}`).join('\n');
 }
 $('#pg-s').addEventListener('click',async e=>{
-  const t=e.target.closest('[data-act],[data-delp],[data-restore]');if(!t)return;
+  const t=e.target.closest('[data-act],[data-delp],[data-restore],[data-usem],[data-delm],[data-renm]');if(!t)return;
+  if(t.dataset.usem){pickMaster(t.dataset.usem);rebuild();renderSettings();toast('已切換到底稿 '+t.dataset.usem);return}
+  if(t.dataset.renm){const m=MASTERS.find(x=>mLabel(x)===t.dataset.renm);if(!m)return;const n=(prompt('新的底稿名稱',mLabel(m))||'').trim();if(!n||n===mLabel(m))return;
+    if(MASTERS.some(x=>mLabel(x)===n)){toast('已經有同名的底稿');return}const act=m===MASTER;m.label=n;if(act)pickMaster(n);markDirty();rebuild();renderSettings();return}
+  if(t.dataset.delm){const m=MASTERS.find(x=>mLabel(x)===t.dataset.delm);if(!m||!confirm(`刪除底稿「${mLabel(m)}」？`))return;
+    MASTERS=MASTERS.filter(x=>x!==m);if(MASTER===m)pickMaster(mLabel(MASTERS[0]));markDirty();rebuild();renderSettings();toast('已刪除（記得按「💾 儲存資料檔」）');return}
   if(t.dataset.act==='repl'){$('#file').click();return}
   if(t.dataset.delp){const per=t.dataset.delp,ex=PROMOS.find(p=>String(p.period)===per);if(!ex||!confirm(`刪除 ${per} 檔？`))return;
     await toTrash('p',`${per} 檔 ${ex.name}`,'promo:'+per,ex);PROMOS=PROMOS.filter(p=>p!==ex);await DB.del('promo:'+per);rebuild();renderSettings();toast(`${per} 檔已刪除（記得匯出資料檔）`);return}
@@ -631,7 +647,7 @@ $('#pg-s').addEventListener('click',async e=>{
     if(it.kind==='p'){const per=String(it.data.period);if(PROMOS.some(p=>String(p.period)===per)&&!confirm(`${per} 檔目前已有資料，要用回收區的版本取代嗎？`))return;
       const ex=PROMOS.find(p=>String(p.period)===per);if(ex){await toTrash('p',`${per} 檔 ${ex.name}`,'promo:'+per,ex);PROMOS=PROMOS.filter(p=>p!==ex)}
       PROMOS.push(it.data);await DB.set('promo:'+per,it.data)}
-    else if(it.kind==='m'){if(MASTER)await toTrash('m',`底稿 ${MASTER.name}`,'master',MASTER);MASTER=it.data;await DB.set('master',MASTER)}
+    else if(it.kind==='m'){MASTERS.push(it.data);pickMaster(mLabel(it.data))}
     else{if(CATS)await toTrash('c',`小分類 ${CATS.name}`,'cats',CATS);CATS=it.data;await DB.set('cats',CATS)}
     TRASH.splice(TRASH.indexOf(it),1);await DB.set('trash',TRASH);rebuild();renderSettings();toast('已還原')}
 });
@@ -682,12 +698,17 @@ $('#bk-export').onclick=async()=>{
   if(pw.length<4){toast('密碼至少 4 個字');return}
   if(prompt('再輸入一次密碼確認')!==pw){toast('兩次密碼不一樣，已取消');return}
   toast('正在加密打包…');
-  const g=new Uint8Array(await (await gz(JSON.stringify({v:1,settings:S,master:MASTER,promos:PROMOS,cats:CATS}))).arrayBuffer());
+  const g=new Uint8Array(await (await gz(JSON.stringify({v:2,settings:S,masters:MASTERS,promos:PROMOS,cats:CATS}))).arrayBuffer());
   const b=await encryptPack(g,pw);
   const a=document.createElement('a');a.href=URL.createObjectURL(b);a.download=`商品查詢資料包_${new Date().toISOString().slice(0,10).replace(/-/g,'')}.poya`;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),5000);toast('已下載加密資料包')};
 function b64(u){let s='';for(let i=0;i<u.length;i+=0x8000)s+=String.fromCharCode.apply(null,u.subarray(i,i+0x8000));return btoa(s)}
 function unb64(t){const bin=atob(t),u=new Uint8Array(bin.length);for(let i=0;i<bin.length;i++)u[i]=bin.charCodeAt(i);return u}
-$('#df-export').onclick=async()=>{await fsPerm();await exportDataFile()};
+// 需要密碼才能執行的動作（儲存資料檔、GitHub 設定）
+async function requirePw(what){
+  if(!PWH&&!(LOCKED&&DATA_PW!=null)){toast('請先按「🔑 更改密碼」設定密碼，才能'+what,4500);return false}
+  const pw=prompt('請輸入密碼才能'+what);if(pw==null)return false;
+  if(!(await verifyPw(pw))){toast('密碼不對',3500);return false}return true}
+$('#df-export').onclick=async()=>{await fsPerm();if(!(await requirePw('儲存資料檔')))return;await exportDataFile()};
 // 密碼只存「雜湊」在資料檔裡（pwh），不存明碼；上鎖時才用密碼把資料加密
 async function pwHash(pw,salt){const base=await crypto.subtle.importKey('raw',new TextEncoder().encode(pw),'PBKDF2',false,['deriveBits']);
   return b64(new Uint8Array(await crypto.subtle.deriveBits({name:'PBKDF2',salt,iterations:250000,hash:'SHA-256'},base,256)))}
@@ -696,7 +717,7 @@ async function verifyPw(pw){if(LOCKED&&DATA_PW!=null)return pw===DATA_PW;if(PWH)
 function lockStatus(){const t=$('#lock-status');if(t)t.textContent=LOCKED?'🔒 已上鎖（加密）':'🔓 未上鎖';const b=$('#pw-lock');if(b)b.textContent=LOCKED?'🔓 解除上鎖':'🔒 上鎖'}
 async function exportDataFile(){
   toast(LOCKED?'正在加密產生資料檔…':'正在產生資料檔…',8000);
-  let u=new Uint8Array(await (await gz(JSON.stringify({v:1,master:MASTER,promos:PROMOS,cats:CATS}))).arrayBuffer());
+  let u=new Uint8Array(await (await gz(JSON.stringify({v:2,masters:MASTERS,promos:PROMOS,cats:CATS}))).arrayBuffer());
   if(LOCKED)u=new Uint8Array(await (await encryptPack(u,DATA_PW)).arrayBuffer());
   const js='/* 寶雅POYA 商品查詢資料檔（'+(LOCKED?'已上鎖・AES 加密':'未上鎖')+'）'+new Date().toISOString().slice(0,10)+' */\nwindow.POYA_DATA='+JSON.stringify({v:1,enc:LOCKED,pwh:PWH,b64:b64(u)})+';\n';
   const res=await saveDataJs(js);
@@ -735,9 +756,9 @@ $('#fs-link').onclick=async()=>{if(!('showOpenFilePicker' in window)){toast('這
     if((await h.requestPermission({mode:'readwrite'}))!=='granted'){toast('沒有取得寫入權限');return}
     FSH=h;await HDB.set(h);fsStatus();toast('已連結，之後會直接覆寫這個檔案')}catch(e){if(e.name!=='AbortError')toast('連結失敗：'+e.message,4000)}};
 $('#fs-unlink').onclick=async()=>{FSH=null;await HDB.set(null);fsStatus();toast('已取消連結')};
-$('#gh-save').onclick=()=>{const c={owner:$('#gh-owner').value.trim()||'xdea2200',repo:$('#gh-repo').value.trim()||'poya-tool',branch:$('#gh-branch').value.trim()||'main',path:$('#gh-path').value.trim()||'search/poya-data.js',token:$('#gh-token').value.trim()};
+$('#gh-save').onclick=async()=>{if(!(await requirePw('儲存 GitHub 設定')))return;const c={owner:$('#gh-owner').value.trim()||'xdea2200',repo:$('#gh-repo').value.trim()||'poya-tool',branch:$('#gh-branch').value.trim()||'main',path:$('#gh-path').value.trim()||'search/poya-data.js',token:$('#gh-token').value.trim()};
   try{localStorage.setItem('poya-gh',JSON.stringify(c))}catch(_){}ghStatus();toast(c.token?'GitHub 設定已儲存':'沒有填權杖，不會寫入 GitHub')};
-$('#gh-clear').onclick=()=>{try{localStorage.removeItem('poya-gh')}catch(_){}ghStatus();toast('已清除 GitHub 設定')};
+$('#gh-clear').onclick=async()=>{if(!(await requirePw('清除 GitHub 設定')))return;try{localStorage.removeItem('poya-gh')}catch(_){}ghStatus();toast('已清除 GitHub 設定')};
 $('#gh-test').onclick=async()=>{const c=ghCfg();if(!c||!c.token){toast('請先填權杖並儲存');return}$('#gh-status').textContent='測試中…';
   try{const r=await ghApi(c,'');$('#gh-status').textContent=r.permissions&&r.permissions.push?'✅ 連線成功，可以寫入':'⚠️ 連得上但沒有寫入權限'}catch(e){$('#gh-status').textContent='❌ '+e.message}};
 HDB.get().then(h=>{FSH=h||null});
@@ -745,7 +766,7 @@ async function askNewPw(){const pw=prompt('輸入新密碼（至少 4 個字，�
   if(pw.length<4){toast('密碼至少 4 個字');return null}
   if(prompt('再輸入一次新密碼確認')!==pw){toast('兩次密碼不一樣，已取消');return null}return pw}
 $('#pw-lock').onclick=async()=>{await fsPerm();
-  if(!MASTER&&!PROMOS.length&&!CATS){toast('目前沒有資料');return}
+  if(!MASTERS.length&&!PROMOS.length&&!CATS){toast('目前沒有資料');return}
   if(LOCKED){const pw=prompt('輸入密碼以解除上鎖');if(pw==null)return;if(!(await verifyPw(pw))){toast('密碼不對',3500);return}
     LOCKED=false;try{localStorage.removeItem('poya-pw')}catch(_){}
     await exportDataFile();return}
@@ -754,7 +775,7 @@ $('#pw-lock').onclick=async()=>{await fsPerm();
   else{pw=await askNewPw();if(pw==null)return;PWH=await makePwh(pw)}
   DATA_PW=pw;LOCKED=true;await exportDataFile()};
 $('#pw-change').onclick=async()=>{await fsPerm();
-  if(!MASTER&&!PROMOS.length&&!CATS){toast('目前沒有資料');return}
+  if(!MASTERS.length&&!PROMOS.length&&!CATS){toast('目前沒有資料');return}
   if(PWH||LOCKED){const old=prompt('請輸入目前的密碼');if(old==null)return;if(!(await verifyPw(old))){toast('目前的密碼不對',3500);return}}
   const pw=await askNewPw();if(pw==null)return;
   PWH=await makePwh(pw);DATA_PW=pw;
@@ -770,7 +791,7 @@ $('#bk-file').onchange=async e=>{const f=e.target.files[0];e.target.value='';if(
       try{u=await decryptPack(u,pw)}catch(_){toast('密碼錯誤，無法開啟資料包',3500);return}}
     if(!confirm('用這個資料包取代目前所有資料與設定？'))return;
     const txt=(u[0]===0x1f&&u[1]===0x8b)?await gunzipText(u):new TextDecoder().decode(u);
-    const d=JSON.parse(txt);MASTER=d.master;CATS=d.cats;PROMOS=d.promos||[];markDirty();
+    const d=JSON.parse(txt);MASTERS=d.masters||(d.master?[d.master]:[]);pickMaster(mLabel(MASTER));CATS=d.cats;PROMOS=d.promos||[];markDirty();
     applyS();rebuild();renderSettings();toast('還原完成')}catch(err){toast('備份檔讀取失敗：'+err.message,4000)}};
 
 
@@ -881,7 +902,8 @@ async function loadDataFile(){
     if(!DATA_PW)return false}
   LOCKED=!!D.enc;PWH=D.pwh||null;if(LOCKED&&!PWH)PWH=await makePwh(DATA_PW);
   setLoad('解壓資料中…');const d=JSON.parse(await gunzipText(u));
-  MASTER=d.master||null;CATS=d.cats||null;PROMOS=d.promos||[];return true}
+  MASTERS=d.masters||(d.master?[d.master]:[]);let want=null;try{want=localStorage.getItem('poya-master')}catch(_){}pickMaster(want);
+  CATS=d.cats||null;PROMOS=d.promos||[];return true}
 (async()=>{
   try{
     try{indexedDB.deleteDatabase('poya-search')}catch(_){}   // 清掉舊版存在瀏覽器裡的資料
