@@ -703,7 +703,12 @@ $('#bk-export').onclick=async()=>{
   const a=document.createElement('a');a.href=URL.createObjectURL(b);a.download=`商品查詢資料包_${new Date().toISOString().slice(0,10).replace(/-/g,'')}.poya`;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),5000);toast('已下載加密資料包')};
 function b64(u){let s='';for(let i=0;i<u.length;i+=0x8000)s+=String.fromCharCode.apply(null,u.subarray(i,i+0x8000));return btoa(s)}
 function unb64(t){const bin=atob(t),u=new Uint8Array(bin.length);for(let i=0;i<bin.length;i++)u[i]=bin.charCodeAt(i);return u}
-$('#df-export').onclick=async()=>{await fsPerm();await exportDataFile()};
+// 需要密碼才能執行的動作（儲存資料檔、GitHub 設定）
+async function requirePw(what){
+  if(!PWH&&!(LOCKED&&DATA_PW!=null)){toast('請先按「🔑 更改密碼」設定密碼，才能'+what,4500);return false}
+  const pw=prompt('請輸入密碼才能'+what);if(pw==null)return false;
+  if(!(await verifyPw(pw))){toast('密碼不對',3500);return false}return true}
+$('#df-export').onclick=async()=>{await fsPerm();if(!(await requirePw('儲存資料檔')))return;await exportDataFile()};
 // 密碼只存「雜湊」在資料檔裡（pwh），不存明碼；上鎖時才用密碼把資料加密
 async function pwHash(pw,salt){const base=await crypto.subtle.importKey('raw',new TextEncoder().encode(pw),'PBKDF2',false,['deriveBits']);
   return b64(new Uint8Array(await crypto.subtle.deriveBits({name:'PBKDF2',salt,iterations:250000,hash:'SHA-256'},base,256)))}
@@ -751,9 +756,9 @@ $('#fs-link').onclick=async()=>{if(!('showOpenFilePicker' in window)){toast('這
     if((await h.requestPermission({mode:'readwrite'}))!=='granted'){toast('沒有取得寫入權限');return}
     FSH=h;await HDB.set(h);fsStatus();toast('已連結，之後會直接覆寫這個檔案')}catch(e){if(e.name!=='AbortError')toast('連結失敗：'+e.message,4000)}};
 $('#fs-unlink').onclick=async()=>{FSH=null;await HDB.set(null);fsStatus();toast('已取消連結')};
-$('#gh-save').onclick=()=>{const c={owner:$('#gh-owner').value.trim()||'xdea2200',repo:$('#gh-repo').value.trim()||'poya-tool',branch:$('#gh-branch').value.trim()||'main',path:$('#gh-path').value.trim()||'search/poya-data.js',token:$('#gh-token').value.trim()};
+$('#gh-save').onclick=async()=>{if(!(await requirePw('儲存 GitHub 設定')))return;const c={owner:$('#gh-owner').value.trim()||'xdea2200',repo:$('#gh-repo').value.trim()||'poya-tool',branch:$('#gh-branch').value.trim()||'main',path:$('#gh-path').value.trim()||'search/poya-data.js',token:$('#gh-token').value.trim()};
   try{localStorage.setItem('poya-gh',JSON.stringify(c))}catch(_){}ghStatus();toast(c.token?'GitHub 設定已儲存':'沒有填權杖，不會寫入 GitHub')};
-$('#gh-clear').onclick=()=>{try{localStorage.removeItem('poya-gh')}catch(_){}ghStatus();toast('已清除 GitHub 設定')};
+$('#gh-clear').onclick=async()=>{if(!(await requirePw('清除 GitHub 設定')))return;try{localStorage.removeItem('poya-gh')}catch(_){}ghStatus();toast('已清除 GitHub 設定')};
 $('#gh-test').onclick=async()=>{const c=ghCfg();if(!c||!c.token){toast('請先填權杖並儲存');return}$('#gh-status').textContent='測試中…';
   try{const r=await ghApi(c,'');$('#gh-status').textContent=r.permissions&&r.permissions.push?'✅ 連線成功，可以寫入':'⚠️ 連得上但沒有寫入權限'}catch(e){$('#gh-status').textContent='❌ '+e.message}};
 HDB.get().then(h=>{FSH=h||null});
