@@ -207,8 +207,10 @@ textarea{width:100%;min-height:150px;border:1px solid var(--line);border-radius:
       <textarea id="s-codes"></textarea>
       <div class="row"><button class="btn pri" id="s-codes-save">儲存 CODE 說明</button></div>
     </div>
-    <div class="sect">
-      <h2>✍️ 直接覆寫資料檔</h2>
+    <div class="sect" id="ow-locked"><h2>✍️ 直接覆寫資料檔</h2>
+      <div class="row"><button class="btn" id="ow-open">🔒 打開設定（需要密碼）</button><span class="line">這裡有 GitHub 權杖等設定，打開要輸入密碼，離開設定頁會自動再隱藏。</span></div></div>
+    <div class="sect" id="ow-sect" hidden>
+      <h2>✍️ 直接覆寫資料檔 <button class="btn sm" id="ow-close" style="margin-left:8px">隱藏</button></h2>
       <p class="line">設定好之後，「儲存資料檔」和「更改密碼」會直接改寫 poya-data.js，不用再下載、覆蓋。兩種都沒設定時才會改成下載。</p>
       <h3>電腦（Chrome / Edge）：資料夾裡的 poya-data.js</h3>
       <div class="row"><button class="btn" id="fs-link">📁 選擇資料夾裡的 poya-data.js</button><button class="btn" id="fs-unlink">取消連結</button><span class="line" id="fs-status"></span></div>
@@ -517,7 +519,7 @@ document.addEventListener('keydown',e=>{if(e.key==='Escape')$('#modal').classLis
 
 // ---------- navigation & events ----------
 let cur='m';
-function go(p){cur=p;$$('nav button').forEach(b=>b.classList.toggle('on',b.dataset.p===p));$$('.page').forEach(s=>s.classList.toggle('on',s.id==='pg-'+p));
+function go(p){cur=p;try{owHide()}catch(_){}$$('nav button').forEach(b=>b.classList.toggle('on',b.dataset.p===p));$$('.page').forEach(s=>s.classList.toggle('on',s.id==='pg-'+p));
   if(p==='s')renderSettings();else{SEARCH[p]();if(!matchMedia('(pointer:coarse)').matches)setTimeout(()=>$('#q-'+p).focus(),30)}window.scrollTo(0,0)}
 $$('nav button').forEach(b=>b.onclick=()=>go(b.dataset.p));
 $('#sel-m').onchange=()=>{pickMaster($('#sel-m').value);rebuild();shown.m=shown.p=0;if(cur==='s')renderSettings();else SEARCH[cur]();toast('已切換到底稿 '+mLabel(MASTER))};
@@ -664,7 +666,7 @@ function bindS(id,key,conv=v=>v){$(id).onchange=async()=>{S[key]=conv($(id).valu
 bindS('#s-mode','mode');bindS('#s-live','live');bindS('#s-page','page',Number);bindS('#s-fs','fs',Number);bindS('#s-start','start');
 bindS('#s-pview','pview');bindS('#s-pper','pper');bindS('#s-pzero','pzero');bindS('#s-psales','psales');
 $('#s-mcols').onchange=async()=>{S.mcols=M_COLS.map(c=>c[0]).filter(k=>$(`#s-mcols input[value="${k}"]`).checked);if(!S.mcols.length)S.mcols=['品名'];await saveS();toast('已儲存')};
-$('#s-codes-save').onclick=async()=>{const o={};for(const ln of $('#s-codes').value.split('\n')){const m=ln.match(/^\s*([^=＝]+?)\s*[=＝]\s*(.+?)\s*$/);if(m)o[m[1]]=m[2]}S.codes=o;await saveS();fillSelects();toast('CODE 說明已儲存')};
+$('#s-codes-save').onclick=async()=>{if(!(await requirePw('儲存 CODE 說明')))return;const o={};for(const ln of $('#s-codes').value.split('\n')){const m=ln.match(/^\s*([^=＝]+?)\s*[=＝]\s*(.+?)\s*$/);if(m)o[m[1]]=m[2]}S.codes=o;await saveS();fillSelects();toast('CODE 說明已儲存')};
 function applyS(){document.documentElement.style.setProperty('--fs',S.fs+'px')}
 // backup
 async function gz(str){const cs=new Blob([str]).stream().pipeThrough(new CompressionStream('gzip'));return await new Response(cs).blob()}
@@ -708,6 +710,9 @@ async function requirePw(what){
   if(!PWH&&!(LOCKED&&DATA_PW!=null)){toast('請先按「🔑 更改密碼」設定密碼，才能'+what,4500);return false}
   const pw=prompt('請輸入密碼才能'+what);if(pw==null)return false;
   if(!(await verifyPw(pw))){toast('密碼不對',3500);return false}return true}
+function owHide(){$('#ow-sect').hidden=true;$('#ow-locked').hidden=false;try{$('#gh-token').value=''}catch(_){}}
+$('#ow-open').onclick=async()=>{if(!(await requirePw('打開直接覆寫設定')))return;ghStatus();fsStatus();$('#ow-sect').hidden=false;$('#ow-locked').hidden=true};
+$('#ow-close').onclick=owHide;
 $('#df-export').onclick=async()=>{await fsPerm();if(!(await requirePw('儲存資料檔')))return;await exportDataFile()};
 // 密碼只存「雜湊」在資料檔裡（pwh），不存明碼；上鎖時才用密碼把資料加密
 async function pwHash(pw,salt){const base=await crypto.subtle.importKey('raw',new TextEncoder().encode(pw),'PBKDF2',false,['deriveBits']);
